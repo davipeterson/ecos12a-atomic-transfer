@@ -101,7 +101,7 @@ servir(PORTAS[id], {
   'GET /estado': () => ({
     saldo,
     reservado,
-    transacoes: Object.fromEntries([...transacoes].map(([txId, tx]) => [txId, tx.estado])),
+    transacoes: Object.fromEntries(transacoes),
     eventos: eventos.lista,
   }),
 });

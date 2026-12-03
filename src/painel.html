@@ -237,7 +237,7 @@
 
       <section>
         <h2>Linha do tempo</h2>
-        <div id="eventos" class="mono"></div>
+        <div id="eventos" class="mono" style="max-height: 420px; overflow-y: auto"></div>
       </section>
     </main>
 
@@ -249,6 +249,18 @@
         new Date(ts).toLocaleTimeString('pt-BR') + '.' + String(ts % 1000).padStart(3, '0');
       // Com o coordenador fora do ar, a tabela mostra a ultima lista que ele mandou.
       let transacoes = [];
+
+      // Guarda todos os eventos ja vistos: um processo que reinicia perde os dele da memoria.
+      const historico = new Map();
+
+      // So troca o HTML quando muda: redesenhar sempre faria cliques se perderem.
+      function desenhar(id, html) {
+        const elemento = document.getElementById(id);
+        if (elemento.dataset.html !== html) {
+          elemento.innerHTML = html;
+          elemento.dataset.html = html;
+        }
+      }
 
       async function enviar(caminho, corpo) {
         const resposta = await fetch(caminho, { method: 'POST', body: JSON.stringify(corpo) });
@@ -265,16 +277,15 @@
       }
 
       function cartao(nome, titulo, porta, conteudo, noAr) {
-        const elemento = document.getElementById(nome);
-        elemento.className = noAr ? 'cartao' : 'cartao fora';
-        elemento.innerHTML = `
-          <h2>${titulo}<span class="mono porta">:${porta}</span>
-            <span class="situacao">${noAr ? 'NO AR' : 'FORA DO AR'}</span></h2>
-          <div class="conteudo">${conteudo}</div>
-          <div>
-            <button onclick="enviar('/derrubar/${nome}')" ${noAr ? '' : 'disabled'}>Derrubar</button>
-            <button onclick="enviar('/religar/${nome}')" ${noAr ? 'disabled' : ''}>Religar</button>
-          </div>`;
+        document.getElementById(nome).className = noAr ? 'cartao' : 'cartao fora';
+        desenhar(
+          nome,
+          `<h2>${titulo}<span class="mono porta">:${porta}</span>` +
+            `<span class="situacao">${noAr ? 'NO AR' : 'FORA DO AR'}</span></h2>` +
+            `<div class="conteudo">${conteudo}</div><div>` +
+            `<button onclick="enviar('/derrubar/${nome}')" ${noAr ? '' : 'disabled'}>Derrubar</button> ` +
+            `<button onclick="enviar('/religar/${nome}')" ${noAr ? 'disabled' : ''}>Religar</button></div>`,
+        );
       }
 
       async function atualizar() {
@@ -297,41 +308,54 @@
 
         // No banco, PRONTO com o coordenador fora do ar quer dizer bloqueado esperando a decisao.
         const noBanco = (banco, txId) => {
-          const estado = banco?.transacoes[txId];
+          const estado = banco?.transacoes[txId]?.estado;
           return estado === 'PRONTO' && !coordenador ? 'BLOQUEADO' : estado;
         };
-        // transacoes que so os bancos conhecem (o coordenador caiu antes de o painel ver)
+        // Transacoes que so os bancos conhecem (o coordenador caiu antes de o painel ver).
+        // O sentido sai de qual banco tem o DEBITO.
         const conhecidas = new Set(transacoes.map((tx) => tx.txId));
         const soNosBancos = Object.keys({ ...A?.transacoes, ...B?.transacoes })
           .filter((txId) => !conhecidas.has(txId))
-          .map((txId) => ({ txId }));
+          .map((txId) => {
+            const de = A?.transacoes[txId]?.tipo === 'DEBITO' ? 'A' : 'B';
+            const valor = (A ?? B)?.transacoes[txId]?.valor;
+            return { txId, de, para: de === 'A' ? 'B' : 'A', valor };
+          });
         const linhas = [...transacoes, ...soNosBancos]
           .toReversed()
           .map(
             (tx) =>
-              `<tr><td class="mono">${tx.txId}</td>` +
-              `<td>${tx.de ? `Banco ${tx.de} → Banco ${tx.para}` : '—'}</td>` +
+              `<tr><td class="mono">${tx.txId}</td><td>Banco ${tx.de} → Banco ${tx.para}</td>` +
               `<td class="mono">${tx.valor ? reais(tx.valor) : '—'}</td>` +
-              `<td>${coordenador ? etapa(tx.estado) : '—'}</td>` +
+              `<td>${coordenador && tx.estado ? etapa(tx.estado) : '—'}</td>` +
               `<td>${etapa(noBanco(A, tx.txId))}</td><td>${etapa(noBanco(B, tx.txId))}</td></tr>`,
           );
-        document.getElementById('transacoes').innerHTML =
+        desenhar(
+          'transacoes',
           '<tr><th>Transação</th><th>Sentido</th><th>Valor</th><th>Coordenador</th><th>Banco A</th><th>Banco B</th></tr>' +
-          linhas.join('');
+            linhas.join(''),
+        );
 
         // junta os eventos dos tres processos, mais novo primeiro
-        const eventos = [
-          ...(coordenador?.eventos ?? []).map((e) => ({ ...e, processo: 'coordenador' })),
-          ...(A?.eventos ?? []).map((e) => ({ ...e, processo: 'bancoA' })),
-          ...(B?.eventos ?? []).map((e) => ({ ...e, processo: 'bancoB' })),
-        ].sort((x, y) => y.ts - x.ts);
-        document.getElementById('eventos').innerHTML = eventos
-          .map(
-            (e) =>
-              `<div class="evento"><span class="hora">${hora(e.ts)}</span>` +
-              `<span class="${e.processo}">${e.processo}</span><span>${e.texto}</span></div>`,
-          )
-          .join('');
+        for (const [processo, estado] of [
+          ['coordenador', coordenador],
+          ['bancoA', A],
+          ['bancoB', B],
+        ]) {
+          for (const e of estado?.eventos ?? [])
+            historico.set(`${processo}${e.ts}${e.texto}`, { ...e, processo });
+        }
+        const eventos = [...historico.values()].sort((x, y) => y.ts - x.ts).slice(0, 60);
+        desenhar(
+          'eventos',
+          eventos
+            .map(
+              (e) =>
+                `<div class="evento"><span class="hora">${hora(e.ts)}</span>` +
+                `<span class="${e.processo}">${e.processo}</span><span>${e.texto}</span></div>`,
+            )
+            .join(''),
+        );
       }
 
       setInterval(atualizar, 1000);

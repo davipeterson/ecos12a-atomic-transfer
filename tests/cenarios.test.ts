@@ -10,7 +10,7 @@ import { chamar } from '../src/comum.js';
 const PAINEL = 5010;
 const BANCO_A = 5001;
 
-type Banco = { saldo: number; reservado: number; transacoes: Record<string, string> };
+type Banco = { saldo: number; reservado: number; transacoes: Record<string, { estado: string }> };
 type Estado = {
   coordenador: { transacoes: { txId: string; estado: string }[] } | null;
   A: Banco | null;
@@ -91,7 +91,7 @@ test('5. coordenador cai depois de gravar COMMIT: bancos esperam e ele reenvia a
   expect((await transferir('B', 5000)).erro).toBeDefined();
   let e = await esperar((e) => !e.coordenador);
   const txId = Object.keys(e.B?.transacoes ?? {}).at(-1) ?? '';
-  expect([e.A?.transacoes[txId], e.B?.transacoes[txId], e.B?.reservado]).toEqual([
+  expect([e.A?.transacoes[txId]?.estado, e.B?.transacoes[txId]?.estado, e.B?.reservado]).toEqual([
     'PRONTO',
     'PRONTO',
     5000,
@@ -109,7 +109,7 @@ test('6. coordenador cai antes de decidir: ao voltar aplica aborto presumido', a
 
   await painel('/religar/coordenador');
   const e = await esperar((e) => tudoNoAr(e) && concluida(ultimaTx(e))(e));
-  expect(e.A?.transacoes[ultimaTx(e)]).toBe('ABORT');
+  expect(e.A?.transacoes[ultimaTx(e)]?.estado).toBe('ABORT');
   expect([e.A?.saldo, e.A?.reservado]).toEqual([35000, 0]);
 });
 
@@ -121,7 +121,7 @@ test('7. banco A cai depois de votar SIM: ao voltar le o log e mantem a reserva'
   await painel('/religar/A');
   let e = await esperar((e) => !!e.A);
   const txId = Object.keys(e.A?.transacoes ?? {}).at(-1) ?? '';
-  expect([e.A?.transacoes[txId], e.A?.reservado]).toEqual(['PRONTO', 3000]);
+  expect([e.A?.transacoes[txId]?.estado, e.A?.reservado]).toEqual(['PRONTO', 3000]);
 
   await painel('/religar/coordenador');
   e = await esperar(concluida(txId));

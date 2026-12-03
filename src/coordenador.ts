@@ -104,6 +104,8 @@ function recuperar(): void {
     if (tx.estado === 'INICIADA') {
       mudarEstado(tx, 'ABORT');
       eventos.registrar(`${tx.txId}: sem decisao no log, aborto presumido`);
+    } else if (tx.estado !== 'CONCLUIDA') {
+      eventos.registrar(`${tx.txId}: decisao ${tx.decisao} estava no log, reenviando`);
     }
   }
   if (transacoes.size > 0)
