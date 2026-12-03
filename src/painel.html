@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>Transferência atômica</title>
+    <link rel="icon" href="data:," />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono:wght@400;500&display=swap"
+    />
+    <style>
+      :root {
+        --fundo: #15181c;
+        --bloco: #1d2127;
+        --borda: #2e343c;
+        --texto: #e6e8eb;
+        --mudo: #8d96a1;
+        --azul: #4f7cac;
+        --azul-claro: #7fa6cf;
+        --verde: #4caf7a;
+        --vermelho: #e0605a;
+        --amarelo: #d9a441;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--fundo);
+        color: var(--texto);
+        font:
+          14px/1.45 'Geist',
+          system-ui,
+          sans-serif;
+      }
+      .mono {
+        font-family: 'Geist Mono', ui-monospace, monospace;
+      }
+      header {
+        padding: 24px 32px 16px;
+        border-bottom: 2px solid var(--azul);
+        color: var(--mudo);
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 22px;
+        font-weight: 600;
+        color: var(--texto);
+      }
+      main {
+        display: grid;
+        gap: 16px;
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 24px 32px 48px;
+      }
+      .linha {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 16px;
+      }
+      section {
+        padding: 16px;
+        background: var(--bloco);
+        border: 1px solid var(--borda);
+      }
+      h2 {
+        display: flex;
+        gap: 10px;
+        margin: 0 0 12px;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .cartao {
+        display: flex;
+        flex-direction: column;
+        border-top: 3px solid var(--azul);
+      }
+      .cartao.fora {
+        border-top-color: var(--vermelho);
+      }
+      .cartao .conteudo {
+        flex: 1;
+        margin-bottom: 12px;
+        color: var(--mudo);
+      }
+      .cartao.fora .conteudo {
+        opacity: 0.45;
+      }
+      .porta {
+        color: var(--mudo);
+        font-weight: 400;
+      }
+      .situacao {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--verde);
+      }
+      .fora .situacao {
+        color: var(--vermelho);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 6px 8px;
+        text-align: left;
+      }
+      th {
+        font-size: 12px;
+        color: var(--mudo);
+      }
+      .transacoes td,
+      .transacoes th {
+        border-bottom: 1px solid var(--borda);
+      }
+      label {
+        display: inline-grid;
+        gap: 4px;
+        margin-right: 8px;
+        font-size: 12px;
+        color: var(--mudo);
+      }
+      button,
+      input,
+      select {
+        padding: 6px 10px;
+        background: var(--fundo);
+        color: var(--texto);
+        border: 1px solid var(--borda);
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+      button:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+      button.principal {
+        vertical-align: bottom;
+        background: var(--azul);
+        border-color: var(--azul);
+      }
+      .COMMIT,
+      .CONCLUIDA {
+        color: var(--verde);
+      }
+      .ABORT {
+        color: var(--vermelho);
+      }
+      .PRONTO,
+      .INICIADA {
+        color: var(--azul-claro);
+      }
+      .BLOQUEADO {
+        color: var(--amarelo);
+      }
+      .evento {
+        display: grid;
+        grid-template-columns: 96px 110px 1fr;
+        gap: 8px;
+        padding: 3px 0;
+        border-bottom: 1px solid var(--borda);
+        font-size: 12px;
+      }
+      .evento .hora {
+        color: var(--mudo);
+      }
+      .evento .coordenador {
+        color: var(--azul-claro);
+      }
+      .evento .bancoA {
+        color: #5fb3b3;
+      }
+      .evento .bancoB {
+        color: #c9a66b;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Transferência atômica</h1>
+      Davi de Souza Peterson e Nicole Micheletti
+    </header>
+
+    <main>
+      <div class="linha">
+        <section class="cartao" id="coordenador"></section>
+        <section class="cartao" id="A"></section>
+        <section class="cartao" id="B"></section>
+      </div>
+
+      <div class="linha">
+        <section style="grid-column: span 2">
+          <h2>Nova transferência</h2>
+          <label>
+            Sentido
+            <select id="de">
+              <option value="A">Banco A → Banco B</option>
+              <option value="B">Banco B → Banco A</option>
+            </select>
+          </label>
+          <label>
+            Valor (R$)
+            <input id="valor" value="100,00" size="10" />
+          </label>
+          <button class="principal" onclick="transferir()">Transferir</button>
+          <p id="resultado" class="mono"></p>
+        </section>
+
+        <section>
+          <h2>Falhas do coordenador</h2>
+          <label>
+            Derrubar o coordenador na próxima transferência
+            <select id="falha" onchange="enviar('/falha', { ponto: this.value })">
+              <option value="NENHUMA">nunca</option>
+              <option value="ANTES_DA_DECISAO">antes de gravar a decisão</option>
+              <option value="DEPOIS_DA_DECISAO">depois de gravar, antes de enviar</option>
+            </select>
+          </label>
+        </section>
+      </div>
+
+      <section>
+        <h2>Transações</h2>
+        <table class="transacoes" id="transacoes"></table>
+      </section>
+
+      <section>
+        <h2>Linha do tempo</h2>
+        <div id="eventos" class="mono"></div>
+      </section>
+    </main>
+
+    <script>
+      const reais = (centavos) =>
+        (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      const etapa = (texto) => (texto ? `<span class="mono ${texto}">${texto}</span>` : '—');
+      const hora = (ts) =>
+        new Date(ts).toLocaleTimeString('pt-BR') + '.' + String(ts % 1000).padStart(3, '0');
+      // Com o coordenador fora do ar, a tabela mostra a ultima lista que ele mandou.
+      let transacoes = [];
+
+      async function enviar(caminho, corpo) {
+        const resposta = await fetch(caminho, { method: 'POST', body: JSON.stringify(corpo) });
+        return resposta.json();
+      }
+
+      async function transferir() {
+        const texto = document.getElementById('valor').value.replace('.', '').replace(',', '.');
+        const valor = Math.round(Number(texto) * 100);
+        const de = document.getElementById('de').value;
+        document.getElementById('resultado').textContent = 'enviando...';
+        const r = await enviar('/transferir', { de, valor });
+        document.getElementById('resultado').innerHTML = r.erro ?? `${r.txId}: ${etapa(r.decisao)}`;
+      }
+
+      function cartao(nome, titulo, porta, conteudo, noAr) {
+        const elemento = document.getElementById(nome);
+        elemento.className = noAr ? 'cartao' : 'cartao fora';
+        elemento.innerHTML = `
+          <h2>${titulo}<span class="mono porta">:${porta}</span>
+            <span class="situacao">${noAr ? 'NO AR' : 'FORA DO AR'}</span></h2>
+          <div class="conteudo">${conteudo}</div>
+          <div>
+            <button onclick="enviar('/derrubar/${nome}')" ${noAr ? '' : 'disabled'}>Derrubar</button>
+            <button onclick="enviar('/religar/${nome}')" ${noAr ? 'disabled' : ''}>Religar</button>
+          </div>`;
+      }
+
+      async function atualizar() {
+        const { coordenador, A, B } = await (await fetch('/estado')).json();
+        if (coordenador) transacoes = coordenador.transacoes;
+
+        cartao('coordenador', 'Coordenador', 4000, '', coordenador);
+        for (const [nome, banco, porta] of [
+          ['A', A, 4001],
+          ['B', B, 4002],
+        ]) {
+          const tabela = banco
+            ? `<table><tr><th>Saldo</th><th>Reservado</th><th>Disponível</th></tr><tr class="mono">` +
+              `<td>${reais(banco.saldo)}</td><td>${reais(banco.reservado)}</td>` +
+              `<td>${reais(banco.saldo - banco.reservado)}</td></tr></table>`
+            : '';
+          cartao(nome, `Banco ${nome}`, porta, tabela, banco);
+        }
+        if (coordenador) document.getElementById('falha').value = coordenador.falha;
+
+        // No banco, PRONTO com o coordenador fora do ar quer dizer bloqueado esperando a decisao.
+        const noBanco = (banco, txId) => {
+          const estado = banco?.transacoes[txId];
+          return estado === 'PRONTO' && !coordenador ? 'BLOQUEADO' : estado;
+        };
+        // transacoes que so os bancos conhecem (o coordenador caiu antes de o painel ver)
+        const conhecidas = new Set(transacoes.map((tx) => tx.txId));
+        const soNosBancos = Object.keys({ ...A?.transacoes, ...B?.transacoes })
+          .filter((txId) => !conhecidas.has(txId))
+          .map((txId) => ({ txId }));
+        const linhas = [...transacoes, ...soNosBancos]
+          .toReversed()
+          .map(
+            (tx) =>
+              `<tr><td class="mono">${tx.txId}</td>` +
+              `<td>${tx.de ? `Banco ${tx.de} → Banco ${tx.para}` : '—'}</td>` +
+              `<td class="mono">${tx.valor ? reais(tx.valor) : '—'}</td>` +
+              `<td>${coordenador ? etapa(tx.estado) : '—'}</td>` +
+              `<td>${etapa(noBanco(A, tx.txId))}</td><td>${etapa(noBanco(B, tx.txId))}</td></tr>`,
+          );
+        document.getElementById('transacoes').innerHTML =
+          '<tr><th>Transação</th><th>Sentido</th><th>Valor</th><th>Coordenador</th><th>Banco A</th><th>Banco B</th></tr>' +
+          linhas.join('');
+
+        // junta os eventos dos tres processos, mais novo primeiro
+        const eventos = [
+          ...(coordenador?.eventos ?? []).map((e) => ({ ...e, processo: 'coordenador' })),
+          ...(A?.eventos ?? []).map((e) => ({ ...e, processo: 'bancoA' })),
+          ...(B?.eventos ?? []).map((e) => ({ ...e, processo: 'bancoB' })),
+        ].sort((x, y) => y.ts - x.ts);
+        document.getElementById('eventos').innerHTML = eventos
+          .map(
+            (e) =>
+              `<div class="evento"><span class="hora">${hora(e.ts)}</span>` +
+              `<span class="${e.processo}">${e.processo}</span><span>${e.texto}</span></div>`,
+          )
+          .join('');
+      }
+
+      setInterval(atualizar, 1000);
+      atualizar();
+    </script>
+  </body>
+</html>
