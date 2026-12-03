@@ -13,9 +13,11 @@ import {
 import {
   ROTAS,
   type ContaRef,
+  type Controle,
   type CorpoEvento,
   type Decisao,
   type EstadoCoordenador,
+  type EstadoCoordenadorVisao,
   type IdBanco,
   type LogCoordenador,
   type Prepare,
@@ -69,6 +71,7 @@ export class Coordenador {
   private readonly log: Log<LogCoordenador>;
   private readonly txs = new Map<string, Tx>();
   private readonly emEnvio = new Set<string>();
+  private readonly controle: Controle = { atrasoMs: 0, falha: 'NENHUMA' };
   private temporizador: NodeJS.Timeout | undefined;
   private servidor: ServidorRpc | undefined;
 
@@ -83,6 +86,9 @@ export class Coordenador {
   async iniciar(): Promise<number> {
     this.servidor = await servir(this.o.porta, {
       'POST /transferir': ({ corpo }) => this.transferir(corpo),
+      'GET /transacao': ({ parametro }) => this.consultarTransacao(parametro),
+      'POST /consultar-decisao': ({ corpo }) => this.responderConsulta(corpo),
+      'GET /estado': () => ({ corpo: this.visao() }),
     });
     this.temporizador = setInterval(() => this.retomar(), this.o.reenvioMs);
     this.ev({ tipo: 'PROCESSO_LIGADO' });
@@ -212,6 +218,36 @@ export class Coordenador {
         void this.distribuir(tx.txId).catch((e: unknown) => console.error('[coordenador]', e));
       }
     }
+  }
+
+  // ---- Consultas -------------------------------------------------------------
+  private responderConsulta(corpo: unknown): RespostaHandler {
+    const txId = (corpo as { txId?: unknown } | undefined)?.txId;
+    if (typeof txId !== 'string') return { status: 400, corpo: { erro: 'PEDIDO_INVALIDO' } };
+    const tx = this.txs.get(txId);
+    // Aborto presumido: transacao que nunca registrei nao pode ter sido confirmada.
+    if (!tx) return { corpo: { decisao: 'ABORT' } };
+    if (tx.decisao && tx.publicada) return { corpo: { decisao: tx.decisao } };
+    return { corpo: { decisao: 'DESCONHECIDA' } };
+  }
+
+  private consultarTransacao(txId: string): RespostaHandler {
+    const tx = this.txs.get(txId);
+    if (!tx) return { status: 404, corpo: { erro: 'TRANSACAO_INEXISTENTE' } };
+    return {
+      corpo: {
+        txId,
+        estado: tx.estado,
+        ...(tx.decisao ? { decisao: tx.decisao } : {}),
+        ...(tx.motivo ? { motivo: tx.motivo } : {}),
+      },
+    };
+  }
+
+  private visao(): EstadoCoordenadorVisao {
+    const transacoes: Record<string, EstadoCoordenador> = {};
+    for (const tx of this.txs.values()) transacoes[tx.txId] = tx.estado;
+    return { controle: { ...this.controle }, transacoes };
   }
 }
 
