@@ -1,0 +1,4 @@
+node_modules
+dist
+dados
+package-lock.json
