@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Transferência atômica · 2PC</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/estilos.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <h1>Transferência atômica</h1>
+      <p>Davi de Souza Peterson e Nicole Micheletti</p>
+    </header>
+
+    <main>
+      <section id="processos" class="processos"></section>
+
+      <section class="faixa">
+        <form id="form" class="bloco">
+          <h2>NOVA TRANSFERÊNCIA</h2>
+          <div class="linha-form">
+            <label>
+              Sentido
+              <select id="sentido">
+                <option value="A">Banco A → Banco B</option>
+                <option value="B">Banco B → Banco A</option>
+              </select>
+            </label>
+            <label>
+              Valor (R$)
+              <input id="valor" value="100,00" size="10" required />
+            </label>
+            <button type="submit" class="principal">TRANSFERIR</button>
+          </div>
+          <p id="resultado" class="resultado"></p>
+        </form>
+
+        <div class="bloco">
+          <h2>FALHAS DO COORDENADOR</h2>
+          <div class="linha-form">
+            <label>
+              Atraso entre as fases (ms)
+              <input id="atraso" value="0" size="8" />
+            </label>
+            <label>
+              Derrubar o coordenador
+              <select id="falha">
+                <option value="NENHUMA">nunca</option>
+                <option value="ANTES_DECISAO">antes de gravar a decisão</option>
+                <option value="APOS_DECISAO">depois de gravar, antes de enviar</option>
+                <option value="APOS_PRIMEIRO_ENVIO">depois de avisar só um banco</option>
+              </select>
+            </label>
+            <button id="aplicar" type="button">APLICAR</button>
+          </div>
+          <p id="controle-atual" class="resultado"></p>
+        </div>
+      </section>
+
+      <section class="bloco">
+        <h2>TRANSAÇÕES</h2>
+        <table id="transacoes" class="tabela"></table>
+      </section>
+
+      <section class="bloco">
+        <h2>LINHA DO TEMPO</h2>
+        <ol id="eventos" class="eventos"></ol>
+      </section>
+    </main>
+
+    <script type="module" src="/js/painel/app.js"></script>
+  </body>
+</html>
