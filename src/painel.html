@@ -312,13 +312,15 @@
           return estado === 'PRONTO' && !coordenador ? 'BLOQUEADO' : estado;
         };
         // Transacoes que so os bancos conhecem (o coordenador caiu antes de o painel ver).
-        // O sentido sai de qual banco tem o DEBITO.
+        // O sentido sai de qual banco tem o DEBITO (olhando o que estiver no ar).
         const conhecidas = new Set(transacoes.map((tx) => tx.txId));
         const soNosBancos = Object.keys({ ...A?.transacoes, ...B?.transacoes })
           .filter((txId) => !conhecidas.has(txId))
           .map((txId) => {
-            const de = A?.transacoes[txId]?.tipo === 'DEBITO' ? 'A' : 'B';
-            const valor = (A ?? B)?.transacoes[txId]?.valor;
+            const noA = A?.transacoes[txId];
+            const noB = B?.transacoes[txId];
+            const de = noA?.tipo === 'DEBITO' || noB?.tipo === 'CREDITO' ? 'A' : 'B';
+            const valor = (noA ?? noB)?.valor;
             return { txId, de, para: de === 'A' ? 'B' : 'A', valor };
           });
         const linhas = [...transacoes, ...soNosBancos]
