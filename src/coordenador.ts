@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { setImmediate as proximoCiclo } from 'node:timers/promises';
+import { setImmediate as proximoCiclo, setTimeout as dormir } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { DIRETORIO_DADOS, PORTAS, REENVIO_MS, TIMEOUT_PREPARE_MS } from './compartilhado/config.js';
 import { Log } from './compartilhado/log.js';
@@ -20,6 +20,7 @@ import {
   type EstadoCoordenadorVisao,
   type IdBanco,
   type LogCoordenador,
+  type PontoFalha,
   type Prepare,
   type RespostaPrepare,
   type TipoOperacao,
@@ -34,6 +35,7 @@ export interface OpcoesCoordenador {
   portaPainel: number | null;
   timeoutPrepareMs: number;
   reenvioMs: number;
+  aoCair: () => void; // derruba o processo (nos testes, so simula)
 }
 
 interface Tx {
@@ -42,7 +44,7 @@ interface Tx {
   estado: EstadoCoordenador;
   decisao?: Decisao;
   motivo?: string;
-  publicada: boolean; // a decisao ja pode ser revelada aos bancos (fase 2 comecou)
+  publicada: boolean; // a decisao ja pode ser revelada aos bancos
   acks: Set<IdBanco>;
 }
 
@@ -51,6 +53,16 @@ interface VotoBanco {
   voto: Voto;
   motivo?: string;
 }
+
+const PONTOS_DE_FALHA: PontoFalha[] = [
+  'NENHUMA',
+  'ANTES_DECISAO',
+  'APOS_DECISAO',
+  'APOS_PRIMEIRO_ENVIO',
+];
+
+// Interrompe o fluxo em andamento depois de uma queda injetada.
+class Queda extends Error {}
 
 function ehConta(x: unknown): x is ContaRef {
   if (typeof x !== 'object' || x === null) return false;
@@ -89,6 +101,7 @@ export class Coordenador {
       'POST /transferir': ({ corpo }) => this.transferir(corpo),
       'GET /transacao': ({ parametro }) => this.consultarTransacao(parametro),
       'POST /consultar-decisao': ({ corpo }) => this.responderConsulta(corpo),
+      'POST /controle': ({ corpo }) => this.atualizarControle(corpo),
       'GET /estado': () => ({ corpo: this.visao() }),
     });
     this.temporizador = setInterval(() => this.retomar(), this.o.reenvioMs);
@@ -102,7 +115,7 @@ export class Coordenador {
     await this.servidor?.fechar();
   }
 
-  // ---- Recuperacao: reconstroi o estado relendo o log -------------------------
+  // Reconstroi o estado relendo o log.
   private recuperar(): void {
     for (const r of this.log.ler()) {
       if (r.estado === 'INICIADA' && r.transferencia) {
@@ -122,17 +135,16 @@ export class Coordenador {
       if (r.estado === 'COMMIT' || r.estado === 'ABORT') tx.decisao = r.estado;
     }
     for (const tx of this.txs.values()) {
-      // INICIADA sem decisao: caiu antes de decidir. Aborto presumido.
+      // sem decisao no log: aborto presumido
       if (tx.estado === 'INICIADA') this.decidir(tx, 'ABORT', 'COORDENADOR_CAIU_ANTES_DE_DECIDIR');
     }
-    // Decisao gravada sem CONCLUIDA: o ciclo de reenvio entrega de novo (os bancos sao idempotentes).
+    // decisao sem CONCLUIDA: o reenvio entrega de novo (os bancos ignoram repeticao)
     const pendentes = [...this.txs.values()].filter((tx) => tx.estado !== 'CONCLUIDA');
     if (pendentes.length > 0) {
       this.ev({ tipo: 'RECUPERACAO', pendentes: pendentes.map((tx) => tx.txId) });
     }
   }
 
-  // ---- Fase 1: votacao ---------------------------------------------------
   private async transferir(corpo: unknown): Promise<RespostaHandler> {
     const transferencia = lerPedido(corpo);
     if (!transferencia) return { status: 400, corpo: { erro: 'PEDIDO_INVALIDO' } };
@@ -142,7 +154,7 @@ export class Coordenador {
 
     const txId = `tx-${randomBytes(4).toString('hex')}`;
     const tx: Tx = { txId, transferencia, estado: 'INICIADA', publicada: false, acks: new Set() };
-    // Grava ANTES de enviar qualquer PREPARE: se cair agora, a recuperacao sabe que a transacao existiu.
+    // grava antes de enviar o PREPARE
     this.log.gravar({ ts: Date.now(), txId, estado: 'INICIADA', transferencia });
     this.txs.set(txId, tx);
     this.ev({ tipo: 'TX_INICIADA', txId, transferencia });
@@ -155,8 +167,9 @@ export class Coordenador {
     const decisao: Decisao = contra ? 'ABORT' : 'COMMIT';
     const motivo = contra ? `BANCO_${contra.banco}: ${contra.motivo ?? 'RECUSADO'}` : undefined;
 
+    if (this.controle.falha === 'ANTES_DECISAO') await this.cair('ANTES_DECISAO');
     this.decidir(tx, decisao, motivo);
-    void this.fase2(txId).catch((e: unknown) => console.error('[coordenador] fase 2:', e));
+    void this.fase2(txId).catch(registrarErro);
     return { corpo: { txId, decisao, ...(motivo ? { motivo } : {}) } };
   }
 
@@ -180,7 +193,7 @@ export class Coordenador {
           ? r.corpo
           : { voto: 'NAO', motivo: 'RESPOSTA_INVALIDA' };
     } catch {
-      // sem resposta dentro do timeout: conta como NAO (o coordenador pode abortar sozinho)
+      // sem resposta no prazo conta como NAO
       this.ev({ tipo: 'TIMEOUT', txId, banco: ref.banco });
       resposta = { voto: 'NAO', motivo: 'TIMEOUT' };
     }
@@ -194,7 +207,7 @@ export class Coordenador {
     return { banco: ref.banco, ...resposta };
   }
 
-  // Grava a decisao no log. Nada e enviado antes disso.
+  // a decisao vai para o log antes de qualquer envio
   private decidir(tx: Tx, decisao: Decisao, motivo?: string): void {
     this.log.gravar({ ts: Date.now(), txId: tx.txId, estado: decisao });
     tx.estado = decisao;
@@ -203,11 +216,13 @@ export class Coordenador {
     this.ev({ tipo: 'DECISAO_GRAVADA', txId: tx.txId, decisao });
   }
 
-  // ---- Fase 2: decisao -----------------------------------------------------
   private async fase2(txId: string): Promise<void> {
-    await proximoCiclo(); // deixa a resposta ao cliente sair antes
+    await proximoCiclo(); // deixa a resposta sair antes
     const tx = this.txs.get(txId);
     if (!tx) return;
+    // janela entre gravar e enviar a decisao: onde o atraso e a falha atuam
+    if (this.controle.atrasoMs > 0) await dormir(this.controle.atrasoMs);
+    if (this.controle.falha === 'APOS_DECISAO') await this.cair('APOS_DECISAO');
     tx.publicada = true;
     await this.distribuir(txId);
   }
@@ -230,7 +245,10 @@ export class Coordenador {
             this.ev({ tipo: 'DECISAO_ENVIADA', txId, banco, decisao: tx.decisao });
           }
         } catch {
-          // banco fora do ar: a decisao continua valendo e sera reenviada no proximo ciclo
+          // banco fora do ar: reenvia no proximo ciclo
+        }
+        if (this.controle.falha === 'APOS_PRIMEIRO_ENVIO' && tx.acks.size === 1) {
+          await this.cair('APOS_PRIMEIRO_ENVIO');
         }
       }
       if (tx.acks.size === 2) {
@@ -243,21 +261,41 @@ export class Coordenador {
     }
   }
 
-  // Reenvia decisoes que ainda nao foram confirmadas por todos os bancos.
+  // reenvia decisoes ainda nao confirmadas pelos dois bancos
   private retomar(): void {
     for (const tx of this.txs.values()) {
       if (tx.decisao && tx.publicada && tx.estado !== 'CONCLUIDA') {
-        void this.distribuir(tx.txId).catch((e: unknown) => console.error('[coordenador]', e));
+        void this.distribuir(tx.txId).catch(registrarErro);
       }
     }
   }
 
-  // ---- Consultas -------------------------------------------------------------
+  private atualizarControle(corpo: unknown): RespostaHandler {
+    const { atrasoMs, falha } = (corpo ?? {}) as Partial<Controle>;
+    if (atrasoMs !== undefined && !(Number.isFinite(atrasoMs) && atrasoMs >= 0)) {
+      return { status: 400, corpo: { erro: 'ATRASO_INVALIDO' } };
+    }
+    if (falha !== undefined && !PONTOS_DE_FALHA.includes(falha)) {
+      return { status: 400, corpo: { erro: 'FALHA_INVALIDA' } };
+    }
+    this.controle.atrasoMs = atrasoMs ?? this.controle.atrasoMs;
+    this.controle.falha = falha ?? this.controle.falha;
+    return { corpo: this.controle };
+  }
+
+  // o evento sai antes, para o painel mostrar a causa
+  private async cair(ponto: PontoFalha): Promise<never> {
+    await emitir('coordenador', { tipo: 'FALHA_INJETADA', ponto }, this.o.portaPainel);
+    this.controle.falha = 'NENHUMA';
+    this.o.aoCair();
+    throw new Queda();
+  }
+
   private responderConsulta(corpo: unknown): RespostaHandler {
     const txId = (corpo as { txId?: unknown } | undefined)?.txId;
     if (typeof txId !== 'string') return { status: 400, corpo: { erro: 'PEDIDO_INVALIDO' } };
     const tx = this.txs.get(txId);
-    // Aborto presumido: transacao que nunca registrei nao pode ter sido confirmada.
+    // nunca registrei: aborto presumido
     if (!tx) return { corpo: { decisao: 'ABORT' } };
     if (tx.decisao && tx.publicada) return { corpo: { decisao: tx.decisao } };
     return { corpo: { decisao: 'DESCONHECIDA' } };
@@ -283,6 +321,10 @@ export class Coordenador {
   }
 }
 
+function registrarErro(e: unknown): void {
+  if (!(e instanceof Queda)) console.error('[coordenador]', e);
+}
+
 export function opcoesPadrao(parcial: Partial<OpcoesCoordenador> = {}): OpcoesCoordenador {
   return {
     porta: PORTAS.coordenador,
@@ -291,6 +333,7 @@ export function opcoesPadrao(parcial: Partial<OpcoesCoordenador> = {}): OpcoesCo
     portaPainel: PORTAS.painel,
     timeoutPrepareMs: TIMEOUT_PREPARE_MS,
     reenvioMs: REENVIO_MS,
+    aoCair: () => process.exit(1),
     ...parcial,
   };
 }
