@@ -84,6 +84,7 @@ export class Coordenador {
   }
 
   async iniciar(): Promise<number> {
+    this.recuperar();
     this.servidor = await servir(this.o.porta, {
       'POST /transferir': ({ corpo }) => this.transferir(corpo),
       'GET /transacao': ({ parametro }) => this.consultarTransacao(parametro),
@@ -91,6 +92,7 @@ export class Coordenador {
       'GET /estado': () => ({ corpo: this.visao() }),
     });
     this.temporizador = setInterval(() => this.retomar(), this.o.reenvioMs);
+    this.retomar();
     this.ev({ tipo: 'PROCESSO_LIGADO' });
     return this.servidor.porta;
   }
@@ -98,6 +100,36 @@ export class Coordenador {
   async fechar(): Promise<void> {
     clearInterval(this.temporizador);
     await this.servidor?.fechar();
+  }
+
+  // ---- Recuperacao: reconstroi o estado relendo o log -------------------------
+  private recuperar(): void {
+    for (const r of this.log.ler()) {
+      if (r.estado === 'INICIADA' && r.transferencia) {
+        const { txId, transferencia } = r;
+        this.txs.set(txId, {
+          txId,
+          transferencia,
+          estado: 'INICIADA',
+          publicada: true,
+          acks: new Set(),
+        });
+        continue;
+      }
+      const tx = this.txs.get(r.txId);
+      if (!tx) continue;
+      tx.estado = r.estado;
+      if (r.estado === 'COMMIT' || r.estado === 'ABORT') tx.decisao = r.estado;
+    }
+    for (const tx of this.txs.values()) {
+      // INICIADA sem decisao: caiu antes de decidir. Aborto presumido.
+      if (tx.estado === 'INICIADA') this.decidir(tx, 'ABORT', 'COORDENADOR_CAIU_ANTES_DE_DECIDIR');
+    }
+    // Decisao gravada sem CONCLUIDA: o ciclo de reenvio entrega de novo (os bancos sao idempotentes).
+    const pendentes = [...this.txs.values()].filter((tx) => tx.estado !== 'CONCLUIDA');
+    if (pendentes.length > 0) {
+      this.ev({ tipo: 'RECUPERACAO', pendentes: pendentes.map((tx) => tx.txId) });
+    }
   }
 
   // ---- Fase 1: votacao ---------------------------------------------------
