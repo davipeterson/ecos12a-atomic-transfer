@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: ecos12a-atomic-transfer
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm run iniciar -- --limpar
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
